@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Batam</title>
+  <link href="https://api.mapbox.com/mapbox-gl-js/v3.7.0/mapbox-gl.css" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <!-- HALAMAN LANDING / GERBANG AWAL -->
+  <section class="landing-screen" id="landingScreen">
+    <div class="landing-topbar">
+      <button class="admin-login-trigger" onclick="openLoginModal()">🔐 Admin Login</button>
+    </div>
+
+    <div class="landing-center">
+      <h1>Peta Interaktif Kota Batam</h1>
+      <p>Eksplorasi gugusan pulau, kecamatan, dan infrastruktur Kota Batam secara interaktif.</p>
+      <button class="start-btn" onclick="enterAsGuest()">▶ START</button>
+    </div>
+  </section>
+
+  <!-- MODAL LOGIN ADMIN -->
+  <div class="modal-backdrop" id="loginModal">
+    <div class="modal-box login-box">
+      <div class="modal-header">
+        <h3>Login Administrator</h3>
+        <button class="popup-close" onclick="closeLoginModal()">✕</button>
+      </div>
+      <form onsubmit="handleAdminLogin(event)">
+        <label class="form-label">Username</label>
+        <input type="text" id="adminUser" class="form-input" placeholder="admin" required />
+        <label class="form-label">Password</label>
+        <input type="password" id="adminPass" class="form-input" placeholder="••••••••" required />
+        <p class="login-error" id="loginError"></p>
+        <button type="submit" class="primary-btn full-width">Masuk sebagai Admin</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ANTARMUKA UTAMA PETA -->
+  <div id="appContainer" class="hidden">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-badge" id="roleBadge">USER</span>
+        <span>Batam Map</span>
+      </div>
+      <div class="toolbar">
+        <button class="tool-btn active" id="modePan" onclick="setTool('pan')">✋ Geser</button>
+        <button class="tool-btn admin-only hidden" id="modeAddTag" onclick="setTool('addTag')">📍 Tambah Tag (DB)</button>
+        <button class="tool-btn" id="modeMeasure" onclick="setTool('measure')">📏 Ukur Jarak</button>
+        <button class="tool-btn" onclick="clearMeasure()">🗑️ Bersihkan Ukur</button>
+        <select id="styleSelect" class="tool-btn" onchange="changeMapStyle(this.value)">
+          <option value="mapbox://styles/mapbox/streets-v12">Peta Jalan</option>
+          <option value="mapbox://styles/mapbox/satellite-streets-v12">Satelit &amp; Jalan</option>
+          <option value="mapbox://styles/mapbox/outdoors-v12">Topografi / Outdoors</option>
+          <option value="mapbox://styles/mapbox/dark-v11">Mode Gelap</option>
+        </select>
+        <button class="tool-btn" id="authActionBtn" onclick="handleTopAuthAction()">🔐 Admin Login</button>
+      </div>
+    </header>
+
+    <button class="sidebar-toggle" onclick="toggleSidebar()">☰ Petaku</button>
+
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <h2>Petaku</h2>
+        <button class="popup-close" onclick="toggleSidebar()">✕</button>
+      </div>
+      <div class="search-box">
+        <input type="text" id="searchInput" placeholder="Cari tag dari database..." oninput="renderList()" />
+      </div>
+      <div class="filter-tabs" id="filterTabs">
+        <button class="tab active" onclick="setFilter('all', this)">Semua</button>
+        <button class="tab" onclick="setFilter('pulau', this)">Pulau</button>
+        <button class="tab" onclick="setFilter('kecamatan', this)">Kecamatan</button>
+        <button class="tab" onclick="setFilter('jembatan', this)">Barelang</button>
+        <button class="tab" onclick="setFilter('transport', this)">Pelabuhan/Bandara</button>
+      </div>
+      <div class="layer-toggles">
+        <label><input type="checkbox" id="chkRoad" checked onchange="toggleLayers()"> Jalur Trans Barelang</label>
+        <label><input type="checkbox" id="chkBoundary" checked onchange="toggleLayers()"> Batas Wilayah</label>
+      </div>
+      <div class="location-list" id="locationList"></div>
+    </aside>
+
+    <main id="map"></main>
+
+    <!-- KARTU DETAIL LOKASI -->
+    <div class="popup-card" id="popupCard">
+      <div class="popup-header">
+        <span class="popup-badge" id="popupBadge">KECAMATAN</span>
+        <button class="popup-close" onclick="closePopup()">✕</button>
+      </div>
+      <div class="popup-title clickable-title" id="popupTitle" onclick="openDetailGallery()" title="Klik nama untuk melihat foto geser & keterangan">
+        Nama Lokasi
+      </div>
+      <div class="popup-desc" id="popupDesc">Keterangan wilayah</div>
+      <div class="popup-coords" id="popupCoords">1.0550° N, 103.9650° E</div>
+
+      <div class="popup-photo-wrap" id="popupPhotoWrap" onclick="openDetailGallery()">
+        <img id="popupPhotoImg" src="" alt="Foto Lokasi" />
+        <span class="photo-count-pill" id="popupPhotoCount">+0 Foto</span>
+      </div>
+
+      <div class="popup-admin-actions admin-only hidden" id="popupAdminActions">
+        <button class="danger-btn" onclick="deleteCurrentTag()">🗑️ Hapus Tag dari Database</button>
+      </div>
+    </div>
+
+    <!-- MODAL GALERI SLIDER 2 KOLOM (Sesuai Sketsa: Kiri Foto + Dots, Kanan Keterangan) -->
+    <div class="modal-backdrop" id="galleryModal" onclick="if(event.target===this)closeGalleryModal()">
+      <div class="modal-box slider-modal-box">
+        <div class="modal-header">
+          <div class="slider-header-info">
+            <span class="popup-badge" id="galBadge">KATEGORI</span>
+            <h3 id="galTitle">Judul Lokasi</h3>
+          </div>
+          <button class="popup-close" onclick="closeGalleryModal()">✕</button>
+        </div>
+
+        <div class="slider-split-layout">
+          <!-- Kolom Kiri: Area Foto yang Bisa Digeser + Indikator Titik -->
+          <div class="slider-photo-pane">
+            <div class="slider-viewport" id="sliderViewport">
+              <div class="slider-track" id="sliderTrack"></div>
+              <button type="button" class="slider-nav-btn prev" id="prevSlideBtn" onclick="prevSlide()" aria-label="Foto sebelumnya">‹</button>
+              <button type="button" class="slider-nav-btn next" id="nextSlideBtn" onclick="nextSlide()" aria-label="Foto berikutnya">›</button>
+              <span class="slider-counter" id="sliderCounter">1 / 1</span>
+            </div>
+            <div class="slider-dots" id="sliderDots" role="tablist" aria-label="Pilih foto"></div>
+          </div>
+
+          <!-- Kolom Kanan: Keterangan Masing-Masing Foto & Lokasi -->
+          <div class="slider-info-pane">
+            <div class="photo-caption-box">
+              <div class="photo-caption-label">Keterangan Foto Ini</div>
+              <p class="photo-caption-text" id="activePhotoCaption">-</p>
+            </div>
+
+            <div class="location-summary-box">
+              <div class="photo-caption-label">Tentang Lokasi</div>
+              <p class="gal-desc" id="galDesc"></p>
+              <div class="gal-coords" id="galCoords"></div>
+            </div>
+
+            <form class="gal-upload-box admin-only hidden" id="galUploadForm" onsubmit="handleAppendPhotos(event)">
+              <strong>+ Tambah Foto Baru (Admin)</strong>
+              <input type="file" id="appendPhotoFiles" accept="image/*" multiple required class="form-input" />
+              <input type="text" id="appendPhotoCaption" class="form-input" placeholder="Keterangan foto baru..." />
+              <button type="submit" class="primary-btn full-width">Upload Foto</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL TAMBAH TAG BARU KE DATABASE (Khusus Admin) -->
+    <div class="modal-backdrop" id="addTagModal" onclick="if(event.target===this)closeAddTagModal()">
+      <div class="modal-box">
+        <div class="modal-header">
+          <h3>Tambah Tag Baru ke Database</h3>
+          <button class="popup-close" onclick="closeAddTagModal()">✕</button>
+        </div>
+        <form onsubmit="handleCreateTag(event)">
+          <label class="form-label">Nama Tag / Lokasi</label>
+          <input type="text" id="tagName" class="form-input" placeholder="Contoh: Kec. Batu Aji" required />
+
+          <div class="form-row">
+            <div>
+              <label class="form-label">Kategori</label>
+              <select id="tagCategory" class="form-input">
+                <option value="pulau">Pulau</option>
+                <option value="kecamatan">Kecamatan</option>
+                <option value="jembatan">Barelang</option>
+                <option value="transport">Pelabuhan/Bandara</option>
+              </select>
+            </div>
+            <div>
+              <label class="form-label">Muncul di Zoom Min.</label>
+              <select id="tagMinZoom" class="form-input">
+                <option value="0">Selalu Tampil (Utama)</option>
+                <option value="10.6">Zoom Menengah (10.6)</option>
+                <option value="12.0">Zoom Dekat (12.0)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div>
+              <label class="form-label">Latitude</label>
+              <input type="number" step="any" id="tagLat" class="form-input" readonly required />
+            </div>
+            <div>
+              <label class="form-label">Longitude</label>
+              <input type="number" step="any" id="tagLon" class="form-input" readonly required />
+            </div>
+          </div>
+
+          <label class="form-label">Keterangan Lokasi</label>
+          <textarea id="tagDesc" class="form-input" rows="2" placeholder="Deskripsi umum lokasi..." required></textarea>
+
+          <label class="form-label">Keterangan Foto (opsional, pisahkan dengan baris baru untuk tiap foto)</label>
+          <textarea id="tagPhotoCaptions" class="form-input" rows="2" placeholder="Foto 1: Tampak depan&#10;Foto 2: Suasana sore"></textarea>
+
+          <label class="form-label">Upload Foto (Bisa pilih beberapa foto sekaligus)</label>
+          <input type="file" id="tagPhotos" accept="image/*" multiple class="form-input" />
+
+          <button type="submit" class="primary-btn full-width" style="margin-top:12px;">Simpan Tag &amp; Foto ke Database</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Tombol Zoom -->
+    <div class="zoom-controls">
+      <button class="zoom-btn" onclick="smoothZoomIn()" title="Perbesar">+</button>
+      <button class="zoom-btn" onclick="smoothZoomOut()" title="Perkecil">−</button>
+      <button class="zoom-btn" onclick="resetView()" title="Reset Posisi" style="font-size:14px;">⌂</button>
+    </div>
+
+    <footer class="statusbar">
+      <span id="toolHint">Mode: Geser Peta &amp; Klik Tag untuk detail</span>
+      <span id="coordReadout">Koordinat: 1.0950° N, 104.0350° E</span>
+    </footer>
+  </div>
+
+  <script src="https://api.mapbox.com/mapbox-gl-js/v3.7.0/mapbox-gl.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>
