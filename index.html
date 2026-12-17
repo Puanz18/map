@@ -3,39 +3,73 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Batam</title>
+  <title>Batam Map 2D — Gugusan Pulau Kota Batam</title>
   <link href="https://api.mapbox.com/mapbox-gl-js/v3.7.0/mapbox-gl.css" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
 
-  <!-- HALAMAN LANDING / GERBANG AWAL -->
-  <section class="landing-screen" id="landingScreen">
-    <div class="landing-topbar">
-      <button class="admin-login-trigger" onclick="openLoginModal()">🔐 Admin Login</button>
-    </div>
+  <!-- HALAMAN LOGIN TERPUSAT (USER & ADMIN) -->
+  <section class="login-screen" id="loginScreen">
+    <div class="login-card-center">
+      <h1 class="login-heading">Peta Interaktif Kota Batam</h1>
+      <p class="login-sub">Masuk menggunakan akun User atau Admin</p>
 
-    <div class="landing-center">
-      <h1>Peta Interaktif Kota Batam</h1>
-      <p>Eksplorasi gugusan pulau, kecamatan, dan infrastruktur Kota Batam secara interaktif.</p>
-      <button class="start-btn" onclick="enterAsGuest()">▶ START</button>
+      <form onsubmit="handleUnifiedLogin(event)" class="centered-login-form">
+        <div class="input-group">
+          <label for="loginUsername" class="form-label">Akun / Username</label>
+          <input
+            type="text"
+            id="loginUsername"
+            class="form-input"
+            placeholder="Masukkan akun (user / admin)"
+            autocomplete="username"
+            required
+          />
+        </div>
+
+        <div class="input-group">
+          <label for="loginPassword" class="form-label">Password</label>
+          <input
+            type="password"
+            id="loginPassword"
+            class="form-input"
+            placeholder="Masukkan password"
+            autocomplete="current-password"
+            required
+          />
+        </div>
+
+        <p class="login-error" id="loginError"></p>
+
+        <button type="submit" class="login-submit-btn">login</button>
+      </form>
     </div>
   </section>
 
-  <!-- MODAL LOGIN ADMIN -->
-  <div class="modal-backdrop" id="loginModal">
+  <!-- MODAL GANTI PASSWORD & USERNAME ADMIN -->
+  <div class="modal-backdrop" id="changeCredsModal" onclick="if(event.target===this)closeChangeCredsModal()">
     <div class="modal-box login-box">
       <div class="modal-header">
-        <h3>Login Administrator</h3>
-        <button class="popup-close" onclick="closeLoginModal()">✕</button>
+        <h3>Ganti Akun Admin</h3>
+        <button class="popup-close" onclick="closeChangeCredsModal()">✕</button>
       </div>
-      <form onsubmit="handleAdminLogin(event)">
-        <label class="form-label">Username</label>
-        <input type="text" id="adminUser" class="form-input" placeholder="admin" required />
-        <label class="form-label">Password</label>
-        <input type="password" id="adminPass" class="form-input" placeholder="••••••••" required />
-        <p class="login-error" id="loginError"></p>
-        <button type="submit" class="primary-btn full-width">Masuk sebagai Admin</button>
+      <form onsubmit="handleChangeCredentials(event)">
+        <label class="form-label">Password Saat Ini</label>
+        <input type="password" id="currentAdminPass" class="form-input" placeholder="Masukkan password lama" required />
+
+        <label class="form-label">Username Baru (opsional)</label>
+        <input type="text" id="newAdminUser" class="form-input" placeholder="Kosongkan jika tetap" />
+
+        <label class="form-label">Password Baru</label>
+        <input type="password" id="newAdminPass" class="form-input" placeholder="Minimal 4 karakter" minlength="4" required />
+
+        <label class="form-label">Konfirmasi Password Baru</label>
+        <input type="password" id="confirmAdminPass" class="form-input" placeholder="Ulangi password baru" minlength="4" required />
+
+        <p class="login-error" id="credsError"></p>
+        <p class="creds-success" id="credsSuccess"></p>
+        <button type="submit" class="primary-btn full-width">Simpan Perubahan</button>
       </form>
     </div>
   </div>
@@ -44,8 +78,8 @@
   <div id="appContainer" class="hidden">
     <header class="topbar">
       <div class="brand">
-        <span class="brand-badge" id="roleBadge">USER</span>
-        <span>Batam Map</span>
+        <span class="brand-badge" id="roleBadge">MODE USER</span>
+        <span>Batam Map &amp; Gugusan Pulau</span>
       </div>
       <div class="toolbar">
         <button class="tool-btn active" id="modePan" onclick="setTool('pan')">✋ Geser</button>
@@ -58,7 +92,8 @@
           <option value="mapbox://styles/mapbox/outdoors-v12">Topografi / Outdoors</option>
           <option value="mapbox://styles/mapbox/dark-v11">Mode Gelap</option>
         </select>
-        <button class="tool-btn" id="authActionBtn" onclick="handleTopAuthAction()">🔐 Admin Login</button>
+        <button class="tool-btn admin-only hidden" id="changeCredsBtn" onclick="openChangeCredsModal()">🔑 Ganti Password</button>
+        <button class="tool-btn" id="logoutBtn" onclick="handleLogout()">🚪 Logout</button>
       </div>
     </header>
 
@@ -66,7 +101,7 @@
 
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-header">
-        <h2>Petaku</h2>
+        <h2>Petaku — Kota Batam</h2>
         <button class="popup-close" onclick="toggleSidebar()">✕</button>
       </div>
       <div class="search-box">
@@ -98,7 +133,7 @@
         Nama Lokasi
       </div>
       <div class="popup-desc" id="popupDesc">Keterangan wilayah</div>
-      <div class="popup-coords" id="popupCoords">1.0550° N, 103.9650° E</div>
+      <div class="popup-coords" id="popupCoords">0°57'41.47"N  103°58'51.06"E</div>
 
       <div class="popup-photo-wrap" id="popupPhotoWrap" onclick="openDetailGallery()">
         <img id="popupPhotoImg" src="" alt="Foto Lokasi" />
@@ -110,7 +145,7 @@
       </div>
     </div>
 
-    <!-- MODAL GALERI SLIDER 2 KOLOM (Sesuai Sketsa: Kiri Foto + Dots, Kanan Keterangan) -->
+    <!-- MODAL GALERI SLIDER 2 KOLOM -->
     <div class="modal-backdrop" id="galleryModal" onclick="if(event.target===this)closeGalleryModal()">
       <div class="modal-box slider-modal-box">
         <div class="modal-header">
@@ -122,7 +157,6 @@
         </div>
 
         <div class="slider-split-layout">
-          <!-- Kolom Kiri: Area Foto yang Bisa Digeser + Indikator Titik -->
           <div class="slider-photo-pane">
             <div class="slider-viewport" id="sliderViewport">
               <div class="slider-track" id="sliderTrack"></div>
@@ -133,7 +167,6 @@
             <div class="slider-dots" id="sliderDots" role="tablist" aria-label="Pilih foto"></div>
           </div>
 
-          <!-- Kolom Kanan: Keterangan Masing-Masing Foto & Lokasi -->
           <div class="slider-info-pane">
             <div class="photo-caption-box">
               <div class="photo-caption-label">Keterangan Foto Ini</div>
@@ -190,12 +223,12 @@
 
           <div class="form-row">
             <div>
-              <label class="form-label">Latitude</label>
-              <input type="number" step="any" id="tagLat" class="form-input" readonly required />
+              <label class="form-label">Latitude (DMS / Desimal)</label>
+              <input type="text" inputmode="text" id="tagLat" class="form-input" placeholder='0°57&apos;41.47"N' required />
             </div>
             <div>
-              <label class="form-label">Longitude</label>
-              <input type="number" step="any" id="tagLon" class="form-input" readonly required />
+              <label class="form-label">Longitude (DMS / Desimal)</label>
+              <input type="text" inputmode="text" id="tagLon" class="form-input" placeholder='103°58&apos;51.06"E' required />
             </div>
           </div>
 
@@ -222,7 +255,7 @@
 
     <footer class="statusbar">
       <span id="toolHint">Mode: Geser Peta &amp; Klik Tag untuk detail</span>
-      <span id="coordReadout">Koordinat: 1.0950° N, 104.0350° E</span>
+      <span id="coordReadout">Koordinat: 1°05'42.00"N  104°02'06.00"E</span>
     </footer>
   </div>
 
