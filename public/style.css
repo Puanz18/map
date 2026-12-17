@@ -34,7 +34,6 @@ body, html {
   display: none !important;
 }
 
-/* Animasi interaktif halus untuk tombol & elemen kontrol */
 button,
 select,
 input,
@@ -52,95 +51,109 @@ button:active:not(:disabled) {
   transform: scale(0.95);
 }
 
-/* ================= LANDING SCREEN ================= */
-.landing-screen {
+/* ================= HALAMAN LOGIN TERPUSAT ================= */
+.login-screen {
   position: fixed;
   inset: 0;
   background: radial-gradient(circle at center, #0f172a 0%, #020617 100%);
   color: #ffffff;
   z-index: 100;
   display: flex;
-  flex-direction: column;
   justify-content: center;
   align-items: center;
+  padding: 20px;
   opacity: 1;
-  transition: opacity 0.42s var(--ease-smooth), transform 0.42s var(--ease-smooth);
+  transition: opacity 0.38s var(--ease-smooth), transform 0.38s var(--ease-smooth);
 }
 
-.landing-screen.leaving {
+.login-screen.leaving {
   opacity: 0;
-  transform: scale(1.03);
+  transform: scale(1.02);
   pointer-events: none;
 }
 
-.landing-topbar {
-  position: absolute;
-  top: 20px;
-  left: 24px;
+.login-card-center {
+  width: 100%;
+  max-width: 380px;
+  background: #ffffff;
+  color: #0f172a;
+  border-radius: 16px;
+  padding: 28px 24px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  animation: fadeUpEnter 0.55s var(--ease-smooth);
 }
 
-.admin-login-trigger {
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  color: #f8fafc;
-  padding: 9px 16px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  backdrop-filter: blur(6px);
-}
-
-.admin-login-trigger:hover {
-  background: rgba(255, 255, 255, 0.2);
-  border-color: #38bdf8;
-  transform: translateY(-2px);
-  box-shadow: 0 8px 20px rgba(56, 189, 248, 0.22);
-}
-
-.landing-center {
-  text-align: center;
-  max-width: 520px;
-  padding: 24px;
-  animation: fadeUpEnter 0.65s var(--ease-smooth);
-}
-
-.landing-center h1 {
-  font-size: 32px;
-  margin-bottom: 10px;
-  letter-spacing: -0.5px;
-}
-
-.landing-center p {
-  font-size: 15px;
-  color: #94a3b8;
-  margin-bottom: 30px;
-  line-height: 1.5;
-}
-
-.start-btn {
-  background: #0284c7;
-  color: #ffffff;
-  border: none;
-  padding: 16px 48px;
-  font-size: 18px;
+.login-heading {
+  font-size: 20px;
   font-weight: 800;
-  border-radius: 99px;
-  letter-spacing: 1.5px;
-  cursor: pointer;
-  box-shadow: 0 10px 28px rgba(2, 132, 199, 0.45);
+  text-align: center;
+  margin-bottom: 4px;
 }
 
-.start-btn:hover {
-  background: #0369a1;
-  transform: translateY(-3px) scale(1.05);
-  box-shadow: 0 16px 34px rgba(2, 132, 199, 0.6);
+.login-sub {
+  font-size: 13px;
+  color: #64748b;
+  text-align: center;
+  margin-bottom: 20px;
+}
+
+.centered-login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.input-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.login-card-center .form-label {
+  margin-top: 0;
+  margin-bottom: 5px;
+  color: #334155;
+}
+
+.login-card-center .form-input {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1.5px solid #cbd5e1;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 14px;
+}
+
+.login-card-center .form-input:focus {
+  background: #ffffff;
+  border-color: #0284c7;
+}
+
+.login-submit-btn {
+  margin-top: 4px;
+  width: 100%;
+  padding: 11px 16px;
+  border-radius: 8px;
+  border: 1.5px solid #0f172a;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+}
+
+.login-submit-btn:hover {
+  background: #0284c7;
+  border-color: #0284c7;
+  color: #ffffff;
+  transform: translateY(-1px);
+  box-shadow: 0 8px 18px rgba(2, 132, 199, 0.28);
 }
 
 @keyframes fadeUpEnter {
   from {
     opacity: 0;
-    transform: translateY(16px);
+    transform: translateY(14px);
   }
   to {
     opacity: 1;
@@ -287,7 +300,14 @@ button:active:not(:disabled) {
 .login-error {
   color: #ef4444;
   font-size: 12px;
-  margin: 8px 0;
+  margin: 2px 0;
+  min-height: 16px;
+}
+
+.creds-success {
+  color: #16a34a;
+  font-size: 12px;
+  margin: 6px 0;
   min-height: 16px;
 }
 
@@ -531,19 +551,20 @@ button:active:not(:disabled) {
 }
 
 .custom-pin {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  border: 2.5px solid #ffffff;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   opacity: 0;
-  transform: scale(0.25) translateY(6px);
+  transform: scale(0.35) translateY(8px);
   pointer-events: none;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.35));
   transition:
     opacity 0.32s var(--ease-smooth),
     transform 0.38s var(--ease-spring),
-    box-shadow 0.2s ease;
+    filter 0.2s ease;
 }
 
 .custom-pin.pin-visible {
@@ -553,8 +574,8 @@ button:active:not(:disabled) {
 }
 
 .custom-pin.pin-visible:hover {
-  transform: scale(1.28) translateY(-2px);
-  box-shadow: 0 5px 12px rgba(0, 0, 0, 0.45);
+  transform: scale(1.22) translateY(-3px);
+  filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.45));
 }
 
 .user-pin {
@@ -564,6 +585,30 @@ button:active:not(:disabled) {
   background: #f59e0b;
   border: 2px solid #ffffff;
   animation: popPin 0.28s var(--ease-spring);
+}
+
+.draft-coord-pin {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #f97316;
+  border: 3px solid #ffffff;
+  box-shadow: 0 0 0 6px rgba(249, 115, 22, 0.25), 0 4px 12px rgba(0, 0, 0, 0.35);
+  cursor: grab;
+  animation: draftPulse 1.6s ease-in-out infinite;
+}
+
+.draft-coord-pin:active {
+  cursor: grabbing;
+}
+
+@keyframes draftPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 5px rgba(249, 115, 22, 0.28), 0 4px 12px rgba(0, 0, 0, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 11px rgba(249, 115, 22, 0.08), 0 4px 12px rgba(0, 0, 0, 0.35);
+  }
 }
 
 @keyframes popPin {
@@ -714,7 +759,7 @@ button:active:not(:disabled) {
   border-radius: 99px;
 }
 
-/* ================= MODAL SLIDER 2 KOLOM (SESUAI SKETSA) ================= */
+/* ================= MODAL SLIDER 2 KOLOM ================= */
 .slider-split-layout {
   display: grid;
   grid-template-columns: 1.25fr 0.95fr;
@@ -831,7 +876,6 @@ button:active:not(:disabled) {
   z-index: 3;
 }
 
-/* Indikator titik (o o o) di bagian bawah foto sesuai sketsa */
 .slider-dots {
   display: flex;
   align-items: center;

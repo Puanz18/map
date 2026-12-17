@@ -31,8 +31,13 @@ let measureCoords = [];
 let currentTool = 'pan';
 let currentFilter = 'all';
 let selectedTag = null;
-let adminToken = localStorage.getItem('batam_admin_token') || null;
+let activeRole = sessionStorage.getItem('batam_active_role') || null;
+let adminToken = sessionStorage.getItem('batam_admin_token') || null;
 let forceShowAllPins = false;
+
+// State Marker Preview Koordinat Baru
+let draftMarker = null;
+let coordSyncTimer = null;
 
 // State Slider Foto & Keterangan
 let currentSlideIndex = 0;
@@ -41,73 +46,221 @@ let dragStartX = null;
 let dragDeltaX = 0;
 let isDraggingSlide = false;
 
-// ================= GERBANG AWAL & AUTH =================
-function enterAsGuest() {
-  const landing = document.getElementById('landingScreen');
-  landing.classList.add('leaving');
-  setTimeout(() => {
-    landing.classList.add('hidden');
-    landing.classList.remove('leaving');
-    document.getElementById('appContainer').classList.remove('hidden');
-    updateRoleUI();
-    initMapIfNeeded();
-  }, 320);
+// ================= KONVERSI DMS <-> DESIMAL =================
+function toDMS(decimalValue, isLat) {
+  const num = Number(decimalValue);
+  if (!Number.isFinite(num)) return '';
+  const dir = isLat ? (num >= 0 ? 'N' : 'S') : (num >= 0 ? 'E' : 'W');
+  const abs = Math.abs(num);
+  let deg = Math.floor(abs);
+  const minFloat = (abs - deg) * 60;
+  let min = Math.floor(minFloat);
+  let sec = (minFloat - min) * 60;
+
+  if (sec >= 59.995) {
+    sec = 0;
+    min += 1;
+  }
+  if (min >= 60) {
+    min = 0;
+    deg += 1;
+  }
+  return `${deg}°${min}'${sec.toFixed(2)}"${dir}`;
 }
 
-function openLoginModal() {
-  document.getElementById('loginError').textContent = '';
-  document.getElementById('loginModal').classList.add('show');
+function parseCoordValue(raw) {
+  if (typeof raw !== 'string') return NaN;
+  const cleaned = raw
+    .trim()
+    .toUpperCase()
+    .replace(/[º˚]/g, '°')
+    .replace(/[′’‘`]/g, "'")
+    .replace(/[″“”]/g, '"')
+    .replace(/''/g, '"')
+    .replace(/,/g, '.');
+
+  if (!cleaned || cleaned === '-' || cleaned === '.') return NaN;
+
+  const dmsMatch = cleaned.match(
+    /^([+-])?\s*(\d+(?:\.\d+)?)\s*°\s*(?:(\d+(?:\.\d+)?)\s*'?)?\s*(?:(\d+(?:\.\d+)?)\s*"?)?\s*([NSEWUTB])?$/
+  );
+  if (dmsMatch) {
+    const signPrefix = dmsMatch[1] === '-' ? -1 : 1;
+    const deg = parseFloat(dmsMatch[2]) || 0;
+    const min = parseFloat(dmsMatch[3]) || 0;
+    const sec = parseFloat(dmsMatch[4]) || 0;
+    const dir = dmsMatch[5] || '';
+    if (min >= 60 || sec >= 60) return NaN;
+    let val = deg + min / 60 + sec / 3600;
+    if (dir === 'S' || dir === 'W' || dir === 'B') {
+      val = -Math.abs(val);
+    } else if (dir === 'N' || dir === 'E' || dir === 'U' || dir === 'T') {
+      val = Math.abs(val);
+    } else {
+      val *= signPrefix;
+    }
+    return val;
+  }
+
+  const decDirMatch = cleaned.match(/^([+-]?\d+(?:\.\d+)?)\s*([NSEWUTB])?$/);
+  if (decDirMatch) {
+    let val = Number(decDirMatch[1]);
+    if (!Number.isFinite(val)) return NaN;
+    const dir = decDirMatch[2] || '';
+    if (dir === 'S' || dir === 'W' || dir === 'B') val = -Math.abs(val);
+    if (dir === 'N' || dir === 'E' || dir === 'U' || dir === 'T') val = Math.abs(val);
+    return val;
+  }
+
+  return NaN;
 }
 
-function closeLoginModal() {
-  document.getElementById('loginModal').classList.remove('show');
+function isValidCoordPair(lat, lon) {
+  return Number.isFinite(lat) && Number.isFinite(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
 }
 
-async function handleAdminLogin(e) {
+function formatCoordPairLabel(lat, lon) {
+  return `${toDMS(lat, true)}  ${toDMS(lon, false)}`;
+}
+
+// ================= LOGIN TERPUSAT & LOGOUT =================
+async function handleUnifiedLogin(e) {
   e.preventDefault();
-  const username = document.getElementById('adminUser').value.trim();
-  const password = document.getElementById('adminPass').value;
+  const username = document.getElementById('loginUsername').value.trim();
+  const password = document.getElementById('loginPassword').value;
+  const errEl = document.getElementById('loginError');
+  errEl.textContent = '';
 
-  const res = await fetch('/api/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password })
+  try {
+    const res = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password })
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      errEl.textContent = data.error || 'Akun atau password salah!';
+      return;
+    }
+
+    activeRole = data.role === 'admin' ? 'admin' : 'user';
+    sessionStorage.setItem('batam_active_role', activeRole);
+
+    if (activeRole === 'admin' && data.token) {
+      adminToken = data.token;
+      sessionStorage.setItem('batam_admin_token', adminToken);
+    } else {
+      adminToken = null;
+      sessionStorage.removeItem('batam_admin_token');
+    }
+
+    document.getElementById('loginPassword').value = '';
+    const screen = document.getElementById('loginScreen');
+    screen.classList.add('leaving');
+
+    setTimeout(() => {
+      screen.classList.add('hidden');
+      screen.classList.remove('leaving');
+      document.getElementById('appContainer').classList.remove('hidden');
+      updateRoleUI();
+      initMapIfNeeded();
+    }, 260);
+  } catch (_) {
+    errEl.textContent = 'Gagal terhubung ke server.';
+  }
+}
+
+async function handleLogout() {
+  if (adminToken) {
+    try {
+      await fetch('/api/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+    } catch (_) {
+      // Abaikan error jaringan saat logout
+    }
+  }
+
+  activeRole = null;
+  adminToken = null;
+  sessionStorage.removeItem('batam_active_role');
+  sessionStorage.removeItem('batam_admin_token');
+
+  setTool('pan');
+  updateRoleUI();
+  closePopup();
+  closeGalleryModal();
+  closeAddTagModal();
+  closeChangeCredsModal();
+  removeDraftMarker();
+
+  document.getElementById('appContainer').classList.add('hidden');
+  document.getElementById('loginError').textContent = '';
+  document.getElementById('loginPassword').value = '';
+  const screen = document.getElementById('loginScreen');
+  screen.classList.remove('hidden', 'leaving');
+}
+
+function openChangeCredsModal() {
+  if (!adminToken) return;
+  document.getElementById('currentAdminPass').value = '';
+  document.getElementById('newAdminUser').value = '';
+  document.getElementById('newAdminPass').value = '';
+  document.getElementById('confirmAdminPass').value = '';
+  document.getElementById('credsError').textContent = '';
+  document.getElementById('credsSuccess').textContent = '';
+  document.getElementById('changeCredsModal').classList.add('show');
+}
+
+function closeChangeCredsModal() {
+  document.getElementById('changeCredsModal').classList.remove('show');
+}
+
+async function handleChangeCredentials(e) {
+  e.preventDefault();
+  if (!adminToken) return;
+
+  const currentPassword = document.getElementById('currentAdminPass').value;
+  const newUsername = document.getElementById('newAdminUser').value.trim();
+  const newPassword = document.getElementById('newAdminPass').value;
+  const confirmPassword = document.getElementById('confirmAdminPass').value;
+  const errEl = document.getElementById('credsError');
+  const okEl = document.getElementById('credsSuccess');
+
+  errEl.textContent = '';
+  okEl.textContent = '';
+
+  if (newPassword !== confirmPassword) {
+    errEl.textContent = 'Konfirmasi password baru tidak cocok!';
+    return;
+  }
+
+  const res = await fetch('/api/admin/credentials', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`
+    },
+    body: JSON.stringify({ currentPassword, newUsername, newPassword })
   });
 
   const data = await res.json();
   if (!res.ok) {
-    document.getElementById('loginError').textContent = data.error || 'Login gagal';
+    errEl.textContent = data.error || 'Gagal memperbarui kredensial.';
     return;
   }
 
-  adminToken = data.token;
-  localStorage.setItem('batam_admin_token', adminToken);
-  closeLoginModal();
-  document.getElementById('landingScreen').classList.add('hidden');
-  document.getElementById('appContainer').classList.remove('hidden');
-  updateRoleUI();
-  initMapIfNeeded();
-}
-
-async function handleTopAuthAction() {
-  if (adminToken) {
-    await fetch('/api/logout', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` }
-    });
-    adminToken = null;
-    localStorage.removeItem('batam_admin_token');
-    setTool('pan');
-    updateRoleUI();
-  } else {
-    openLoginModal();
-  }
+  okEl.textContent = `Berhasil disimpan! Username aktif: ${data.username}`;
+  setTimeout(() => {
+    closeChangeCredsModal();
+  }, 900);
 }
 
 function updateRoleUI() {
-  const isAdmin = Boolean(adminToken);
+  const isAdmin = activeRole === 'admin' && Boolean(adminToken);
   const roleBadge = document.getElementById('roleBadge');
-  const authBtn = document.getElementById('authActionBtn');
 
   document.querySelectorAll('.admin-only').forEach(el => {
     el.classList.toggle('hidden', !isAdmin);
@@ -116,11 +269,9 @@ function updateRoleUI() {
   if (isAdmin) {
     roleBadge.textContent = 'MODE ADMIN';
     roleBadge.classList.add('admin-active');
-    authBtn.textContent = '🚪 Logout Admin';
   } else {
-    roleBadge.textContent = 'USER';
+    roleBadge.textContent = 'MODE USER';
     roleBadge.classList.remove('admin-active');
-    authBtn.textContent = '🔐 Admin Login';
   }
 }
 
@@ -161,19 +312,20 @@ function initMapIfNeeded() {
 
   map.on('mousemove', (e) => {
     const { lng, lat } = e.lngLat;
-    document.getElementById('coordReadout').textContent = `Koordinat: ${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E`;
+    document.getElementById('coordReadout').textContent = `Koordinat: ${formatCoordPairLabel(lat, lng)}`;
   });
 
   map.on('click', (e) => {
     const { lng, lat } = e.lngLat;
 
     if (currentTool === 'addTag' && adminToken) {
-      document.getElementById('tagLat').value = lat.toFixed(6);
-      document.getElementById('tagLon').value = lng.toFixed(6);
+      document.getElementById('tagLat').value = toDMS(lat, true);
+      document.getElementById('tagLon').value = toDMS(lng, false);
       document.getElementById('tagName').value = '';
       document.getElementById('tagDesc').value = '';
       document.getElementById('tagPhotoCaptions').value = '';
       document.getElementById('tagPhotos').value = '';
+      updateDraftMarker(lat, lng, false);
       document.getElementById('addTagModal').classList.add('show');
       return;
     }
@@ -196,6 +348,7 @@ function initMapIfNeeded() {
   });
 
   setupSliderGestures();
+  setupCoordinateInputs();
 }
 
 async function loadTagsFromDatabase() {
@@ -220,25 +373,126 @@ function renderDatabaseMarkers() {
   presetMarkers = [];
 
   dbTags.forEach(tag => {
+    const color = tag.color || CATEGORY_COLORS[tag.category] || '#0284c7';
     const el = document.createElement('div');
     el.className = 'custom-pin';
-    el.style.backgroundColor = tag.color || CATEGORY_COLORS[tag.category] || '#0284c7';
     el.title = tag.name;
+
+    el.innerHTML = `
+      <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+        <path
+          fill="${color}"
+          stroke="#ffffff"
+          stroke-width="2"
+          d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"
+        />
+      </svg>
+    `;
 
     el.addEventListener('click', (e) => {
       e.stopPropagation();
       if (currentTool !== 'pan') return;
+      map.flyTo({
+        center: [Number(tag.lon), Number(tag.lat)],
+        zoom: Math.max(Number(tag.zoom) || 14.5, 14),
+        duration: 950,
+        curve: 1.25,
+        easing: easeOutCubic,
+        essential: true
+      });
       showPopup(tag);
     });
 
-    const marker = new mapboxgl.Marker(el)
-      .setLngLat([tag.lon, tag.lat])
+    const marker = new mapboxgl.Marker({ element: el, anchor: 'bottom' })
+      .setLngLat([Number(tag.lon), Number(tag.lat)])
       .addTo(map);
 
     presetMarkers.push({ marker, el, loc: tag });
   });
 
   syncPinVisibilityByZoom();
+}
+
+// ================= TITIK PREVIEW KOORDINAT =================
+function updateDraftMarker(lat, lon, shouldFly = true) {
+  if (!map || !isValidCoordPair(lat, lon)) return;
+
+  if (!draftMarker) {
+    const el = document.createElement('div');
+    el.className = 'draft-coord-pin';
+    el.title = 'Titik koordinat baru (bisa digeser)';
+
+    draftMarker = new mapboxgl.Marker({ element: el, draggable: true })
+      .setLngLat([lon, lat])
+      .addTo(map);
+
+    draftMarker.on('dragend', () => {
+      const pos = draftMarker.getLngLat();
+      document.getElementById('tagLat').value = toDMS(pos.lat, true);
+      document.getElementById('tagLon').value = toDMS(pos.lng, false);
+    });
+  } else {
+    draftMarker.setLngLat([lon, lat]);
+  }
+
+  if (shouldFly) {
+    map.flyTo({
+      center: [lon, lat],
+      zoom: Math.max(map.getZoom(), 15),
+      duration: 850,
+      easing: easeOutCubic,
+      essential: true
+    });
+  }
+}
+
+function removeDraftMarker() {
+  if (draftMarker) {
+    draftMarker.remove();
+    draftMarker = null;
+  }
+}
+
+function setupCoordinateInputs() {
+  const latInput = document.getElementById('tagLat');
+  const lonInput = document.getElementById('tagLon');
+
+  latInput.placeholder = `0°57'41.47"N`;
+  lonInput.placeholder = `103°58'51.06"E`;
+
+  const syncFromInputs = () => {
+    clearTimeout(coordSyncTimer);
+    coordSyncTimer = setTimeout(() => {
+      const lat = parseCoordValue(latInput.value);
+      const lon = parseCoordValue(lonInput.value);
+      if (isValidCoordPair(lat, lon)) {
+        updateDraftMarker(lat, lon, true);
+      }
+    }, 180);
+  };
+
+  const handlePastePair = (e) => {
+    const text = ((e.clipboardData || window.clipboardData).getData('text') || '').trim();
+    const parts = text.includes('\t')
+      ? text.split(/\t+/)
+      : text.match(/[+-]?\d+(?:[.,]\d+)?\s*°[^NSEWUTB]*[NSEWUTB]?|[+-]?\d+(?:[.,]\d+)?\s*[NSEWUTB]?/gi);
+
+    if (parts && parts.length === 2) {
+      const first = parseCoordValue(parts[0]);
+      const second = parseCoordValue(parts[1]);
+      if (isValidCoordPair(first, second)) {
+        e.preventDefault();
+        latInput.value = parts[0].trim();
+        lonInput.value = parts[1].trim();
+        syncFromInputs();
+      }
+    }
+  };
+
+  latInput.addEventListener('input', syncFromInputs);
+  lonInput.addEventListener('input', syncFromInputs);
+  latInput.addEventListener('paste', handlePastePair);
+  lonInput.addEventListener('paste', handlePastePair);
 }
 
 // ================= KARTU DETAIL & SLIDER FOTO 2 KOLOM =================
@@ -252,7 +506,7 @@ function showPopup(tag, resetSlide = true) {
   b.textContent = tag.category.toUpperCase();
   b.style.background = color;
   document.getElementById('popupDesc').textContent = tag.description;
-  document.getElementById('popupCoords').textContent = `${Number(tag.lat).toFixed(4)}° N, ${Number(tag.lon).toFixed(4)}° E`;
+  document.getElementById('popupCoords').textContent = formatCoordPairLabel(tag.lat, tag.lon);
 
   const photoWrap = document.getElementById('popupPhotoWrap');
   const photoImg = document.getElementById('popupPhotoImg');
@@ -285,7 +539,7 @@ function openDetailGallery() {
 
   document.getElementById('galTitle').textContent = tag.name;
   document.getElementById('galDesc').textContent = tag.description;
-  document.getElementById('galCoords').textContent = `${Number(tag.lat).toFixed(4)}° N, ${Number(tag.lon).toFixed(4)}° E`;
+  document.getElementById('galCoords').textContent = formatCoordPairLabel(tag.lat, tag.lon);
 
   activeSlidePhotos = Array.isArray(tag.photos) ? tag.photos : [];
   currentSlideIndex = Math.min(currentSlideIndex, Math.max(0, activeSlidePhotos.length - 1));
@@ -452,11 +706,19 @@ function setupSliderGestures() {
 // ================= CRUD ADMIN KE DATABASE =================
 function closeAddTagModal() {
   document.getElementById('addTagModal').classList.remove('show');
+  removeDraftMarker();
 }
 
 async function handleCreateTag(e) {
   e.preventDefault();
   if (!adminToken) return;
+
+  const latVal = parseCoordValue(document.getElementById('tagLat').value);
+  const lonVal = parseCoordValue(document.getElementById('tagLon').value);
+  if (!isValidCoordPair(latVal, lonVal)) {
+    alert('Format koordinat tidak dikenali. Contoh valid: 0°57\'41.47"N dan 103°58\'51.06"E atau angka desimal.');
+    return;
+  }
 
   const category = document.getElementById('tagCategory').value;
   const rawCaptions = document.getElementById('tagPhotoCaptions').value
@@ -468,8 +730,8 @@ async function handleCreateTag(e) {
   formData.append('name', document.getElementById('tagName').value.trim());
   formData.append('category', category);
   formData.append('color', CATEGORY_COLORS[category] || '#0284c7');
-  formData.append('lat', document.getElementById('tagLat').value);
-  formData.append('lon', document.getElementById('tagLon').value);
+  formData.append('lat', String(latVal));
+  formData.append('lon', String(lonVal));
   formData.append('min_zoom', document.getElementById('tagMinZoom').value);
   formData.append('description', document.getElementById('tagDesc').value.trim());
   formData.append('captions', JSON.stringify(rawCaptions));
@@ -557,14 +819,14 @@ function renderList() {
       <span class="loc-dot" style="background:${item.color}"></span>
       <div>
         <div class="loc-title">${item.name}</div>
-        <div class="loc-sub">${item.category.toUpperCase()} • ${Number(item.lat).toFixed(3)}° N, ${Number(item.lon).toFixed(3)}° E</div>
+        <div class="loc-sub">${item.category.toUpperCase()} • ${formatCoordPairLabel(item.lat, item.lon)}</div>
       </div>
     `;
     div.onclick = () => {
       forceShowAllPins = true;
       map.flyTo({
-        center: [item.lon, item.lat],
-        zoom: item.zoom || 12.5,
+        center: [Number(item.lon), Number(item.lat)],
+        zoom: item.zoom || 14.5,
         duration: 950,
         easing: easeOutCubic
       });

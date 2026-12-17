@@ -77,16 +77,50 @@ app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/uploads', express.static(uploadDir));
 
-// 1. Endpoint Login Admin
+// 1. Endpoint Login Terpadu (Admin & User)
 app.post('/api/login', (req, res) => {
   const { username, password } = req.body;
-  const admin = db.prepare('SELECT * FROM admins WHERE username = ? AND password = ?').get(username, password);
-  if (!admin) {
-    return res.status(401).json({ error: 'Username atau password salah!' });
+  if (!username || !password) {
+    return res.status(400).json({ error: 'Username dan password wajib diisi.' });
   }
-  const token = crypto.randomBytes(24).toString('hex');
-  activeTokens.add(token);
-  res.json({ token, username: admin.username });
+
+  const cleanUser = String(username).trim();
+
+  // Cek akun Admin di database SQLite
+  const admin = db
+    .prepare('SELECT id, username FROM admins WHERE username = ? AND password = ?')
+    .get(cleanUser, password);
+
+  if (admin) {
+    const token = crypto.randomBytes(24).toString('hex');
+    activeTokens.add(token);
+    return res.json({
+      ok: true,
+      role: 'admin',
+      username: admin.username,
+      token
+    });
+  }
+
+  // Cek akun User
+  const USER_ACCOUNTS = [
+    { username: 'user', password: 'user123' },
+    { username: 'pemko', password: 'pemko123' }
+  ];
+
+  const matchedUser = USER_ACCOUNTS.find(
+    u => u.username === cleanUser && u.password === password
+  );
+
+  if (matchedUser) {
+    return res.json({
+      ok: true,
+      role: 'user',
+      username: matchedUser.username
+    });
+  }
+
+  return res.status(401).json({ error: 'Akun atau password salah!' });
 });
 
 // 2. Endpoint Logout Admin
@@ -94,6 +128,28 @@ app.post('/api/logout', (req, res) => {
   const token = (req.headers.authorization || '').replace('Bearer ', '');
   activeTokens.delete(token);
   res.json({ ok: true });
+});
+
+// 2b. Ganti Username & Password Admin
+app.put('/api/admin/credentials', requireAdmin, (req, res) => {
+  const { currentPassword, newUsername, newPassword } = req.body;
+  if (!currentPassword || !newPassword || String(newPassword).length < 4) {
+    return res.status(400).json({ error: 'Password saat ini dan password baru (min. 4 karakter) wajib diisi.' });
+  }
+
+  const admin = db.prepare('SELECT id, username, password FROM admins LIMIT 1').get();
+  if (!admin || admin.password !== currentPassword) {
+    return res.status(401).json({ error: 'Password saat ini salah!' });
+  }
+
+  const finalUsername = newUsername && String(newUsername).trim()
+    ? String(newUsername).trim()
+    : admin.username;
+
+  db.prepare('UPDATE admins SET username = ?, password = ? WHERE id = ?')
+    .run(finalUsername, newPassword, admin.id);
+
+  res.json({ ok: true, username: finalUsername });
 });
 
 // 3. Ambil Semua Tag & Foto dari Database (Publik: User & Admin)
