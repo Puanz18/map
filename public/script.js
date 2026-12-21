@@ -35,16 +35,35 @@ let activeRole = sessionStorage.getItem('batam_active_role') || null;
 let adminToken = sessionStorage.getItem('batam_admin_token') || null;
 let forceShowAllPins = false;
 
-// State Marker Preview Koordinat Baru
 let draftMarker = null;
 let coordSyncTimer = null;
 
-// State Slider Foto & Keterangan
 let currentSlideIndex = 0;
 let activeSlidePhotos = [];
 let dragStartX = null;
 let dragDeltaX = 0;
 let isDraggingSlide = false;
+
+function escapeAttr(value) {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function buildStandardPinHTML(color) {
+  return `
+    <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+      <path
+        fill="${color}"
+        stroke="#ffffff"
+        stroke-width="2"
+        d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"
+      />
+    </svg>
+  `;
+}
 
 // ================= KONVERSI DMS <-> DESIMAL =================
 function toDMS(decimalValue, isLat) {
@@ -178,9 +197,7 @@ async function handleLogout() {
         method: 'POST',
         headers: { Authorization: `Bearer ${adminToken}` }
       });
-    } catch (_) {
-      // Abaikan error jaringan saat logout
-    }
+    } catch (_) {}
   }
 
   activeRole = null;
@@ -323,7 +340,8 @@ function initMapIfNeeded() {
       document.getElementById('tagLon').value = toDMS(lng, false);
       document.getElementById('tagName').value = '';
       document.getElementById('tagDesc').value = '';
-      document.getElementById('tagPhotoCaptions').value = '';
+      const styleEl = document.getElementById('tagMarkerStyle');
+      if (styleEl) styleEl.value = 'pin';
       document.getElementById('tagPhotos').value = '';
       updateDraftMarker(lat, lng, false);
       document.getElementById('addTagModal').classList.add('show');
@@ -352,20 +370,23 @@ function initMapIfNeeded() {
 }
 
 async function loadTagsFromDatabase() {
-  const res = await fetch('/api/tags');
-  dbTags = await res.json();
-  renderDatabaseMarkers();
-  renderList();
+  try {
+    const res = await fetch('/api/tags');
+    if (!res.ok) return;
+    dbTags = await res.json();
+    renderDatabaseMarkers();
+    renderList();
 
-  if (selectedTag) {
-    const updated = dbTags.find(t => t.id === selectedTag.id);
-    if (updated) {
-      selectedTag = updated;
-      showPopup(updated, false);
-    } else {
-      closePopup();
+    if (selectedTag) {
+      const updated = dbTags.find(t => t.id === selectedTag.id);
+      if (updated) {
+        selectedTag = updated;
+        showPopup(updated, false);
+      } else {
+        closePopup();
+      }
     }
-  }
+  } catch (_) {}
 }
 
 function renderDatabaseMarkers() {
@@ -375,18 +396,28 @@ function renderDatabaseMarkers() {
   dbTags.forEach(tag => {
     const color = tag.color || CATEGORY_COLORS[tag.category] || '#0284c7';
     const el = document.createElement('div');
-    el.className = 'custom-pin';
+    const firstPhoto = Array.isArray(tag.photos) && tag.photos.length > 0 ? tag.photos[0] : null;
+    const usePhotoPin = tag.marker_style === 'photo' && firstPhoto && firstPhoto.image_url;
+
     el.title = tag.name;
-    el.innerHTML = `
-      <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
-        <path
-          fill="${color}"
-          stroke="#ffffff"
-          stroke-width="2"
-          d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"
-        />
-      </svg>
-    `;
+
+    if (usePhotoPin) {
+      el.className = 'custom-pin ig-photo-pin';
+      const img = document.createElement('img');
+      img.src = firstPhoto.image_url;
+      img.alt = escapeAttr(tag.name);
+      img.onerror = () => {
+        el.className = 'custom-pin';
+        el.innerHTML = buildStandardPinHTML(color);
+        if (el.classList.contains('pin-visible')) {
+          el.classList.add('pin-visible');
+        }
+      };
+      el.appendChild(img);
+    } else {
+      el.className = 'custom-pin';
+      el.innerHTML = buildStandardPinHTML(color);
+    }
 
     el.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -577,7 +608,7 @@ function renderSliderSlides() {
   activeSlidePhotos.forEach((photo, idx) => {
     const slide = document.createElement('div');
     slide.className = 'slide-item';
-    slide.innerHTML = `<img src="${photo.image_url}" alt="${selectedTag.name} - Foto ${idx + 1}" />`;
+    slide.innerHTML = `<img src="${photo.image_url}" alt="${escapeAttr(selectedTag.name)} - Foto ${idx + 1}" />`;
     track.appendChild(slide);
   });
 }
@@ -719,13 +750,10 @@ async function handleCreateTag(e) {
     return;
   }
 
-  const rawCaptions = document.getElementById('tagPhotoCaptions').value || '';
-  const captions = rawCaptions
-    .split(/\r?\n/)
-    .map(s => s.trim())
-    .filter(Boolean);
-
   const category = document.getElementById('tagCategory').value;
+  const styleEl = document.getElementById('tagMarkerStyle');
+  const markerStyle = styleEl ? styleEl.value : 'pin';
+
   const formData = new FormData();
   formData.append('name', document.getElementById('tagName').value.trim());
   formData.append('category', category);
@@ -734,7 +762,8 @@ async function handleCreateTag(e) {
   formData.append('lon', String(lonVal));
   formData.append('min_zoom', document.getElementById('tagMinZoom').value);
   formData.append('description', document.getElementById('tagDesc').value.trim());
-  formData.append('captions', JSON.stringify(captions));
+  formData.append('marker_style', markerStyle);
+  formData.append('captions', JSON.stringify([]));
 
   const files = document.getElementById('tagPhotos').files;
   for (let i = 0; i < files.length; i++) {
@@ -750,6 +779,7 @@ async function handleCreateTag(e) {
   if (res.ok) {
     closeAddTagModal();
     setTool('pan');
+    forceShowAllPins = true;
     await loadTagsFromDatabase();
   } else {
     const err = await res.json();
