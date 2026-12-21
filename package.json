@@ -2,11 +2,14 @@
   "name": "batam-map-db",
   "version": "1.0.0",
   "main": "server.js",
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
-    "better-sqlite3": "^11.5.0",
+    "better-sqlite3": "^13.2.0",
     "express": "^4.21.1",
     "multer": "^1.4.5-lts.1"
   }
