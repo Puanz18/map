@@ -6,7 +6,7 @@
   <title>Batam</title>
   <link href="https://api.mapbox.com/mapbox-gl-js/v3.7.0/mapbox-gl.css" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
-  <link rel="icon" href="" />
+  <link rel="icon" href="https://pin.it/7z6O21zo3" />
 </head>
 <body>
 
@@ -236,8 +236,11 @@
           <label class="form-label">Keterangan Lokasi</label>
           <textarea id="tagDesc" class="form-input" rows="2" placeholder="Deskripsi umum lokasi..." required></textarea>
 
-          <label class="form-label">Keterangan Foto (opsional, pisahkan dengan baris baru untuk tiap foto)</label>
-          <textarea id="tagPhotoCaptions" class="form-input" rows="2" placeholder="Foto 1: Tampak depan&#10;Foto 2: Suasana sore"></textarea>
+          <label class="form-label">Tampilan Tag di Peta</label>
+          <select id="tagMarkerStyle" class="form-input">
+            <option value="pin">Pin Lokasi Standar</option>
+            <option value="photo">Kartu Foto ala IG (Tampilkan foto langsung di peta)</option>
+          </select>
 
           <label class="form-label">Upload Foto (Bisa pilih beberapa foto sekaligus)</label>
           <input type="file" id="tagPhotos" accept="image/*" multiple class="form-input" />

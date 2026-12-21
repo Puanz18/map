@@ -197,16 +197,39 @@ app.post('/api/tags', requireAdmin, upload.array('photos', 15), (req, res) => {
 });
 
 // 5. Upload Tambahan Foto ke Tag yang Sudah Ada (Khusus Admin)
-app.post('/api/tags/:id/photos', requireAdmin, upload.array('photos', 15), (req, res) => {
-  const tagId = req.params.id;
-  const caption = req.body.caption || '';
-  const insertPhoto = db.prepare('INSERT INTO tag_photos (tag_id, image_url, caption) VALUES (?, ?, ?)');
+app.post('/api/tags', requireAdmin, upload.array('photos', 15), (req, res) => {
+  const { name, category, color, description, lat, lon, zoom, min_zoom, marker_style } = req.body;
+  if (!name || !lat || !lon) {
+    return res.status(400).json({ error: 'Nama lokasi dan koordinat wajib diisi.' });
+  }
 
-  (req.files || []).forEach(file => {
-    insertPhoto.run(tagId, `/uploads/${file.filename}`, caption);
+  const styleValue = marker_style === 'photo' ? 'photo' : 'pin';
+
+  const insertTag = db.prepare(`
+    INSERT INTO tags (name, category, color, description, lat, lon, zoom, min_zoom, marker_style)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const info = insertTag.run(
+    name,
+    category || 'pulau',
+    color || '#0d9488',
+    description || '',
+    parseFloat(lat),
+    parseFloat(lon),
+    parseFloat(zoom) || 12.5,
+    parseFloat(min_zoom) || 0,
+    styleValue
+  );
+
+  const tagId = info.lastInsertRowid;
+  const insertPhoto = db.prepare('INSERT INTO tag_photos (tag_id, image_url, caption) VALUES (?, ?, ?)');
+  const captions = req.body.captions ? JSON.parse(req.body.captions) : [];
+
+  (req.files || []).forEach((file, idx) => {
+    insertPhoto.run(tagId, `/uploads/${file.filename}`, captions[idx] || '');
   });
 
-  res.json({ ok: true });
+  res.json({ id: tagId, message: 'Tag berhasil disimpan ke database.' });
 });
 
 // 6. Hapus Tag dari Database (Khusus Admin)
@@ -227,3 +250,10 @@ app.delete('/api/tags/:id', requireAdmin, (req, res) => {
 app.listen(PORT, () => {
   console.log(`Server berjalan di http://localhost:${PORT}`);
 });
+
+// Tambah kolom marker_style jika belum ada (aman untuk DB lama)
+try {
+  db.exec(`ALTER TABLE tags ADD COLUMN marker_style TEXT DEFAULT 'pin';`);
+} catch (_) {
+  // Kolom sudah ada, abaikan
+}

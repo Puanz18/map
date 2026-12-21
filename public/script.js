@@ -323,7 +323,7 @@ function initMapIfNeeded() {
       document.getElementById('tagLon').value = toDMS(lng, false);
       document.getElementById('tagName').value = '';
       document.getElementById('tagDesc').value = '';
-      document.getElementById('tagPhotoCaptions').value = '';
+      document.getElementById('tagMarkerStyle').value = 'pin';
       document.getElementById('tagPhotos').value = '';
       updateDraftMarker(lat, lng, false);
       document.getElementById('addTagModal').classList.add('show');
@@ -375,19 +375,26 @@ function renderDatabaseMarkers() {
   dbTags.forEach(tag => {
     const color = tag.color || CATEGORY_COLORS[tag.category] || '#0284c7';
     const el = document.createElement('div');
-    el.className = 'custom-pin';
-    el.title = tag.name;
+    const usePhotoPin = tag.marker_style === 'photo' && Array.isArray(tag.photos) && tag.photos.length > 0;
 
-    el.innerHTML = `
-      <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
-        <path
-          fill="${color}"
-          stroke="#ffffff"
-          stroke-width="2"
-          d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"
-        />
-      </svg>
-    `;
+    if (usePhotoPin) {
+      el.className = 'custom-pin ig-photo-pin';
+      el.title = tag.name;
+      el.innerHTML = `<img src="${tag.photos[0].image_url}" alt="${tag.name}" />`;
+    } else {
+      el.className = 'custom-pin';
+      el.title = tag.name;
+      el.innerHTML = `
+        <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+          <path
+            fill="${color}"
+            stroke="#ffffff"
+            stroke-width="2"
+            d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"
+          />
+        </svg>
+      `;
+    }
 
     el.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -721,10 +728,7 @@ async function handleCreateTag(e) {
   }
 
   const category = document.getElementById('tagCategory').value;
-  const rawCaptions = document.getElementById('tagPhotoCaptions').value
-    .split('\n')
-    .map(s => s.trim())
-    .filter(Boolean);
+  const markerStyle = document.getElementById('tagMarkerStyle').value;
 
   const formData = new FormData();
   formData.append('name', document.getElementById('tagName').value.trim());
@@ -734,7 +738,8 @@ async function handleCreateTag(e) {
   formData.append('lon', String(lonVal));
   formData.append('min_zoom', document.getElementById('tagMinZoom').value);
   formData.append('description', document.getElementById('tagDesc').value.trim());
-  formData.append('captions', JSON.stringify(rawCaptions));
+  formData.append('marker_style', markerStyle);
+  formData.append('captions', JSON.stringify([]));
 
   const files = document.getElementById('tagPhotos').files;
   for (let i = 0; i < files.length; i++) {
