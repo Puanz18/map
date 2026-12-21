@@ -1026,3 +1026,16 @@ button:active:not(:disabled) {
   color: var(--text-muted);
   z-index: 30;
 }
+
+.sidebar.collapsed {
+  transform: translateX(-325px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.sidebar:not(.collapsed) {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
