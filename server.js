@@ -363,10 +363,3 @@ app.use((err, _req, res, _next) => {
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Server berjalan di http://0.0.0.0:${PORT}`);
 });
-
-// Jalankan SEKALI untuk mengubah tag lama yang sudah punya foto jadi gaya IG
-db.exec(`
-  UPDATE tags
-  SET marker_style = 'photo'
-  WHERE id IN (SELECT DISTINCT tag_id FROM tag_photos);
-`);
