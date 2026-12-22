@@ -27,7 +27,7 @@ db.exec(`
     password_hash TEXT NOT NULL,
     salt TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'user',
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    created_at TEXT
   );
 
   CREATE TABLE IF NOT EXISTS tags (
@@ -41,7 +41,7 @@ db.exec(`
     zoom REAL NOT NULL DEFAULT 12.5,
     min_zoom REAL NOT NULL DEFAULT 0,
     marker_style TEXT NOT NULL DEFAULT 'pin',
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    created_at TEXT
   );
 
   CREATE TABLE IF NOT EXISTS tag_photos (
@@ -49,17 +49,23 @@ db.exec(`
     tag_id INTEGER NOT NULL,
     image_url TEXT NOT NULL,
     caption TEXT NOT NULL DEFAULT '',
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    created_at TEXT,
     FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE
   );
 `);
 
-// Migrasi aman untuk database lama yang belum punya kolom marker_style
-try {
-  db.exec(`ALTER TABLE tags ADD COLUMN marker_style TEXT NOT NULL DEFAULT 'pin';`);
-} catch (_) {
-  // Kolom sudah ada
+function ensureColumn(table, column, definition) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some(col => col.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+  }
 }
+
+// Migrasi aman untuk database lama yang belum punya kolom baru
+ensureColumn('tags', 'marker_style', "TEXT NOT NULL DEFAULT 'pin'");
+ensureColumn('tags', 'created_at', 'TEXT');
+ensureColumn('tag_photos', 'created_at', 'TEXT');
+ensureColumn('users', 'created_at', 'TEXT');
 
 // ================= HELPER PASSWORD & TOKEN ADMIN =================
 function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
@@ -75,20 +81,21 @@ function verifyPassword(password, salt, expectedHash) {
 }
 
 function ensureDefaultUsers() {
+  const nowIso = new Date().toISOString();
   const adminExists = db.prepare("SELECT id FROM users WHERE role = 'admin' LIMIT 1").get();
   if (!adminExists) {
     const { salt, hash } = hashPassword(process.env.DEFAULT_ADMIN_PASS || 'admin123');
     db.prepare(
-      'INSERT OR IGNORE INTO users (username, password_hash, salt, role) VALUES (?, ?, ?, ?)'
-    ).run(process.env.DEFAULT_ADMIN_USER || 'admin', hash, salt, 'admin');
+      'INSERT OR IGNORE INTO users (username, password_hash, salt, role, created_at) VALUES (?, ?, ?, ?, ?)'
+    ).run(process.env.DEFAULT_ADMIN_USER || 'admin', hash, salt, 'admin', nowIso);
   }
 
   const userExists = db.prepare("SELECT id FROM users WHERE role = 'user' LIMIT 1").get();
   if (!userExists) {
     const { salt, hash } = hashPassword(process.env.DEFAULT_USER_PASS || 'pemko123');
     db.prepare(
-      'INSERT OR IGNORE INTO users (username, password_hash, salt, role) VALUES (?, ?, ?, ?)'
-    ).run(process.env.DEFAULT_USER_USER || 'pemko', hash, salt, 'user');
+      'INSERT OR IGNORE INTO users (username, password_hash, salt, role, created_at) VALUES (?, ?, ?, ?, ?)'
+    ).run(process.env.DEFAULT_USER_USER || 'pemko', hash, salt, 'user', nowIso);
   }
 }
 
@@ -231,131 +238,182 @@ app.put('/api/admin/credentials', requireAdmin, (req, res) => {
 });
 
 // ================= ENDPOINT TAG & FOTO =================
-app.get('/api/tags', (_req, res) => {
-  const tags = db.prepare(`
-    SELECT id, name, category, color, description, lat, lon, zoom, min_zoom, marker_style, created_at
-    FROM tags
-    ORDER BY id DESC
-  `).all();
+app.get('/api/tags', (_req, res, next) => {
+  try {
+    const tags = db.prepare(`
+      SELECT
+        id,
+        name,
+        category,
+        color,
+        description,
+        lat,
+        lon,
+        zoom,
+        min_zoom,
+        marker_style,
+        COALESCE(created_at, '') AS created_at
+      FROM tags
+      ORDER BY id DESC
+    `).all();
 
-  // ORDER BY id ASC agar foto pertama yang di-upload selalu berada di indeks 0
-  const photosStmt = db.prepare(`
-    SELECT id, tag_id, image_url, caption, created_at
-    FROM tag_photos
-    WHERE tag_id = ?
-    ORDER BY id ASC
-  `);
+    // ORDER BY id ASC agar foto pertama yang di-upload selalu berada di indeks 0
+    const photosStmt = db.prepare(`
+      SELECT
+        id,
+        tag_id,
+        image_url,
+        caption,
+        COALESCE(created_at, '') AS created_at
+      FROM tag_photos
+      WHERE tag_id = ?
+      ORDER BY id ASC
+    `);
 
-  const result = tags.map(tag => ({
-    ...tag,
-    marker_style: tag.marker_style === 'photo' ? 'photo' : 'pin',
-    photos: photosStmt.all(tag.id)
-  }));
+    const result = tags.map(tag => ({
+      ...tag,
+      marker_style: tag.marker_style === 'photo' ? 'photo' : 'pin',
+      photos: photosStmt.all(tag.id)
+    }));
 
-  res.json(result);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
 });
 
-app.post('/api/tags', requireAdmin, upload.array('photos', 15), (req, res) => {
-  const { name, category, color, description, lat, lon, zoom, min_zoom, marker_style } = req.body;
-  if (!name || lat === undefined || lon === undefined) {
-    return res.status(400).json({ error: 'Nama lokasi dan koordinat wajib diisi.' });
-  }
-
-  const latNum = parseFloat(lat);
-  const lonNum = parseFloat(lon);
-  if (!Number.isFinite(latNum) || !Number.isFinite(lonNum)) {
-    return res.status(400).json({ error: 'Koordinat tidak valid.' });
-  }
-
-  const styleValue = marker_style === 'photo' ? 'photo' : 'pin';
-
-  const insertTag = db.prepare(`
-    INSERT INTO tags (name, category, color, description, lat, lon, zoom, min_zoom, marker_style)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const info = insertTag.run(
-    String(name).trim(),
-    category || 'pulau',
-    color || '#0d9488',
-    description || '',
-    latNum,
-    lonNum,
-    parseFloat(zoom) || 12.5,
-    parseFloat(min_zoom) || 0,
-    styleValue
-  );
-
-  const tagId = info.lastInsertRowid;
-  const insertPhoto = db.prepare('INSERT INTO tag_photos (tag_id, image_url, caption) VALUES (?, ?, ?)');
-
-  let captions = [];
-  if (req.body.captions) {
-    try {
-      const parsed = JSON.parse(req.body.captions);
-      if (Array.isArray(parsed)) captions = parsed;
-    } catch (_) {
-      captions = [];
+app.post('/api/tags', requireAdmin, upload.array('photos', 15), (req, res, next) => {
+  try {
+    const { name, category, color, description, lat, lon, zoom, min_zoom, marker_style } = req.body;
+    if (!name || lat === undefined || lon === undefined) {
+      return res.status(400).json({ error: 'Nama lokasi dan koordinat wajib diisi.' });
     }
-  }
 
-  (req.files || []).forEach((file, idx) => {
-    insertPhoto.run(tagId, `/uploads/${file.filename}`, captions[idx] || '');
-  });
-
-  res.json({ id: tagId, marker_style: styleValue, message: 'Tag berhasil disimpan ke database.' });
-});
-
-app.patch('/api/tags/:id/style', requireAdmin, (req, res) => {
-  const tagId = Number(req.params.id);
-  const styleValue = req.body?.marker_style === 'photo' ? 'photo' : 'pin';
-
-  const existing = db.prepare('SELECT id FROM tags WHERE id = ?').get(tagId);
-  if (!existing) {
-    return res.status(404).json({ error: 'Tag tidak ditemukan.' });
-  }
-
-  db.prepare('UPDATE tags SET marker_style = ? WHERE id = ?').run(styleValue, tagId);
-  res.json({ id: tagId, marker_style: styleValue, message: 'Gaya marker berhasil diperbarui.' });
-});
-
-app.post('/api/tags/:id/photos', requireAdmin, upload.array('photos', 15), (req, res) => {
-  const tagId = Number(req.params.id);
-  const existing = db.prepare('SELECT id FROM tags WHERE id = ?').get(tagId);
-  if (!existing) {
-    return res.status(404).json({ error: 'Tag tidak ditemukan.' });
-  }
-
-  const caption = (req.body.caption || '').trim();
-  const insertPhoto = db.prepare('INSERT INTO tag_photos (tag_id, image_url, caption) VALUES (?, ?, ?)');
-
-  (req.files || []).forEach(file => {
-    insertPhoto.run(tagId, `/uploads/${file.filename}`, caption);
-  });
-
-  res.json({ message: 'Foto tambahan berhasil diunggah.' });
-});
-
-app.delete('/api/tags/:id', requireAdmin, (req, res) => {
-  const tagId = Number(req.params.id);
-  const photos = db.prepare('SELECT image_url FROM tag_photos WHERE tag_id = ?').all(tagId);
-
-  photos.forEach(p => {
-    const filePath = path.join(UPLOAD_DIR, path.basename(p.image_url));
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
+    const latNum = parseFloat(lat);
+    const lonNum = parseFloat(lon);
+    if (!Number.isFinite(latNum) || !Number.isFinite(lonNum)) {
+      return res.status(400).json({ error: 'Koordinat tidak valid.' });
     }
-  });
 
-  db.prepare('DELETE FROM tags WHERE id = ?').run(tagId);
-  res.json({ message: 'Tag dan seluruh foto berhasil dihapus.' });
+    const styleValue = marker_style === 'photo' ? 'photo' : 'pin';
+    const nowIso = new Date().toISOString();
+
+    const insertTag = db.prepare(`
+      INSERT INTO tags (name, category, color, description, lat, lon, zoom, min_zoom, marker_style, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const info = insertTag.run(
+      String(name).trim(),
+      category || 'pulau',
+      color || '#0d9488',
+      description || '',
+      latNum,
+      lonNum,
+      parseFloat(zoom) || 12.5,
+      parseFloat(min_zoom) || 0,
+      styleValue,
+      nowIso
+    );
+
+    const tagId = info.lastInsertRowid;
+    const insertPhoto = db.prepare(
+      'INSERT INTO tag_photos (tag_id, image_url, caption, created_at) VALUES (?, ?, ?, ?)'
+    );
+
+    let captions = [];
+    if (req.body.captions) {
+      try {
+        const parsed = JSON.parse(req.body.captions);
+        if (Array.isArray(parsed)) captions = parsed;
+      } catch (_) {
+        captions = [];
+      }
+    }
+
+    (req.files || []).forEach((file, idx) => {
+      insertPhoto.run(tagId, `/uploads/${file.filename}`, captions[idx] || '', nowIso);
+    });
+
+    res.json({ id: tagId, marker_style: styleValue, message: 'Tag berhasil disimpan ke database.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/tags/:id/style', requireAdmin, (req, res, next) => {
+  try {
+    const tagId = Number(req.params.id);
+    const styleValue = req.body?.marker_style === 'photo' ? 'photo' : 'pin';
+
+    const existing = db.prepare('SELECT id FROM tags WHERE id = ?').get(tagId);
+    if (!existing) {
+      return res.status(404).json({ error: 'Tag tidak ditemukan.' });
+    }
+
+    db.prepare('UPDATE tags SET marker_style = ? WHERE id = ?').run(styleValue, tagId);
+    res.json({ id: tagId, marker_style: styleValue, message: 'Gaya marker berhasil diperbarui.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/tags/:id/photos', requireAdmin, upload.array('photos', 15), (req, res, next) => {
+  try {
+    const tagId = Number(req.params.id);
+    const existing = db.prepare('SELECT id FROM tags WHERE id = ?').get(tagId);
+    if (!existing) {
+      return res.status(404).json({ error: 'Tag tidak ditemukan.' });
+    }
+
+    const caption = (req.body.caption || '').trim();
+    const nowIso = new Date().toISOString();
+    const insertPhoto = db.prepare(
+      'INSERT INTO tag_photos (tag_id, image_url, caption, created_at) VALUES (?, ?, ?, ?)'
+    );
+
+    (req.files || []).forEach(file => {
+      insertPhoto.run(tagId, `/uploads/${file.filename}`, caption, nowIso);
+    });
+
+    res.json({ message: 'Foto tambahan berhasil diunggah.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/tags/:id', requireAdmin, (req, res, next) => {
+  try {
+    const tagId = Number(req.params.id);
+    const photos = db.prepare('SELECT image_url FROM tag_photos WHERE tag_id = ?').all(tagId);
+
+    photos.forEach(p => {
+      const filePath = path.join(UPLOAD_DIR, path.basename(p.image_url));
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+    });
+
+    db.prepare('DELETE FROM tags WHERE id = ?').run(tagId);
+    res.json({ message: 'Tag dan seluruh foto berhasil dihapus.' });
+  } catch (err) {
+    next(err);
+  }
 });
 
 // ================= ERROR HANDLER =================
 app.use((err, _req, res, _next) => {
-  if (err instanceof multer.MulterError || err.message) {
+  if (err instanceof multer.MulterError) {
     return res.status(400).json({ error: err.message });
   }
+  if (err && err.code && String(err.code).startsWith('SQLITE')) {
+    console.error(err);
+    return res.status(500).json({ error: 'Terjadi kesalahan pada database.' });
+  }
+  if (err && err.message && !err.code) {
+    return res.status(400).json({ error: err.message });
+  }
+  console.error(err);
   res.status(500).json({ error: 'Terjadi kesalahan pada server.' });
 });
 
