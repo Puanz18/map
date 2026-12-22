@@ -40,6 +40,7 @@ db.exec(`
     lon REAL NOT NULL,
     zoom REAL NOT NULL DEFAULT 12.5,
     min_zoom REAL NOT NULL DEFAULT 0,
+    marker_style TEXT NOT NULL DEFAULT 'pin',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   );
 
@@ -52,6 +53,13 @@ db.exec(`
     FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE
   );
 `);
+
+// Migrasi aman untuk database lama yang belum punya kolom marker_style
+try {
+  db.exec(`ALTER TABLE tags ADD COLUMN marker_style TEXT NOT NULL DEFAULT 'pin';`);
+} catch (_) {
+  // Kolom sudah ada
+}
 
 // ================= HELPER PASSWORD & TOKEN ADMIN =================
 function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
@@ -224,11 +232,23 @@ app.put('/api/admin/credentials', requireAdmin, (req, res) => {
 
 // ================= ENDPOINT TAG & FOTO =================
 app.get('/api/tags', (_req, res) => {
-  const tags = db.prepare('SELECT * FROM tags ORDER BY id DESC').all();
-  const photosStmt = db.prepare('SELECT * FROM tag_photos WHERE tag_id = ? ORDER BY id ASC');
+  const tags = db.prepare(`
+    SELECT id, name, category, color, description, lat, lon, zoom, min_zoom, marker_style, created_at
+    FROM tags
+    ORDER BY id DESC
+  `).all();
+
+  // ORDER BY id ASC agar foto pertama yang di-upload selalu berada di indeks 0
+  const photosStmt = db.prepare(`
+    SELECT id, tag_id, image_url, caption, created_at
+    FROM tag_photos
+    WHERE tag_id = ?
+    ORDER BY id ASC
+  `);
 
   const result = tags.map(tag => ({
     ...tag,
+    marker_style: tag.marker_style === 'photo' ? 'photo' : 'pin',
     photos: photosStmt.all(tag.id)
   }));
 
@@ -236,7 +256,7 @@ app.get('/api/tags', (_req, res) => {
 });
 
 app.post('/api/tags', requireAdmin, upload.array('photos', 15), (req, res) => {
-  const { name, category, color, description, lat, lon, zoom, min_zoom } = req.body;
+  const { name, category, color, description, lat, lon, zoom, min_zoom, marker_style } = req.body;
   if (!name || lat === undefined || lon === undefined) {
     return res.status(400).json({ error: 'Nama lokasi dan koordinat wajib diisi.' });
   }
@@ -247,9 +267,11 @@ app.post('/api/tags', requireAdmin, upload.array('photos', 15), (req, res) => {
     return res.status(400).json({ error: 'Koordinat tidak valid.' });
   }
 
+  const styleValue = marker_style === 'photo' ? 'photo' : 'pin';
+
   const insertTag = db.prepare(`
-    INSERT INTO tags (name, category, color, description, lat, lon, zoom, min_zoom)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO tags (name, category, color, description, lat, lon, zoom, min_zoom, marker_style)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const info = insertTag.run(
@@ -260,7 +282,8 @@ app.post('/api/tags', requireAdmin, upload.array('photos', 15), (req, res) => {
     latNum,
     lonNum,
     parseFloat(zoom) || 12.5,
-    parseFloat(min_zoom) || 0
+    parseFloat(min_zoom) || 0,
+    styleValue
   );
 
   const tagId = info.lastInsertRowid;
@@ -280,7 +303,20 @@ app.post('/api/tags', requireAdmin, upload.array('photos', 15), (req, res) => {
     insertPhoto.run(tagId, `/uploads/${file.filename}`, captions[idx] || '');
   });
 
-  res.json({ id: tagId, message: 'Tag berhasil disimpan ke database.' });
+  res.json({ id: tagId, marker_style: styleValue, message: 'Tag berhasil disimpan ke database.' });
+});
+
+app.patch('/api/tags/:id/style', requireAdmin, (req, res) => {
+  const tagId = Number(req.params.id);
+  const styleValue = req.body?.marker_style === 'photo' ? 'photo' : 'pin';
+
+  const existing = db.prepare('SELECT id FROM tags WHERE id = ?').get(tagId);
+  if (!existing) {
+    return res.status(404).json({ error: 'Tag tidak ditemukan.' });
+  }
+
+  db.prepare('UPDATE tags SET marker_style = ? WHERE id = ?').run(styleValue, tagId);
+  res.json({ id: tagId, marker_style: styleValue, message: 'Gaya marker berhasil diperbarui.' });
 });
 
 app.post('/api/tags/:id/photos', requireAdmin, upload.array('photos', 15), (req, res) => {
