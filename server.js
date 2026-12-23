@@ -80,23 +80,51 @@ function verifyPassword(password, salt, expectedHash) {
   return crypto.timingSafeEqual(derived, expected);
 }
 
-function ensureDefaultUsers() {
+function upsertDefaultUser(username, password, role, syncPassword = false) {
+  const cleanUser = String(username).trim();
+  const existing = db.prepare('SELECT id FROM users WHERE username = ?').get(cleanUser);
   const nowIso = new Date().toISOString();
-  const adminExists = db.prepare("SELECT id FROM users WHERE role = 'admin' LIMIT 1").get();
-  if (!adminExists) {
-    const { salt, hash } = hashPassword(process.env.DEFAULT_ADMIN_PASS || 'admin123');
+
+  if (!existing) {
+    const { salt, hash } = hashPassword(String(password));
     db.prepare(
-      'INSERT OR IGNORE INTO users (username, password_hash, salt, role, created_at) VALUES (?, ?, ?, ?, ?)'
-    ).run(process.env.DEFAULT_ADMIN_USER || 'admin', hash, salt, 'admin', nowIso);
+      'INSERT INTO users (username, password_hash, salt, role, created_at) VALUES (?, ?, ?, ?, ?)'
+    ).run(cleanUser, hash, salt, role, nowIso);
+    return;
   }
 
-  const userExists = db.prepare("SELECT id FROM users WHERE role = 'user' LIMIT 1").get();
-  if (!userExists) {
-    const { salt, hash } = hashPassword(process.env.DEFAULT_USER_PASS || 'pemko123');
+  if (syncPassword) {
+    const { salt, hash } = hashPassword(String(password));
     db.prepare(
-      'INSERT OR IGNORE INTO users (username, password_hash, salt, role, created_at) VALUES (?, ?, ?, ?, ?)'
-    ).run(process.env.DEFAULT_USER_USER || 'pemko', hash, salt, 'user', nowIso);
+      'UPDATE users SET password_hash = ?, salt = ?, role = ? WHERE id = ?'
+    ).run(hash, salt, role, existing.id);
   }
+}
+
+function ensureDefaultUsers() {
+  // Akun Admin
+  upsertDefaultUser(
+    process.env.DEFAULT_ADMIN_USER || 'admin',
+    process.env.DEFAULT_ADMIN_PASS || 'admin123',
+    'admin',
+    false
+  );
+
+  // Akun User 1 (pemko) - syncPassword: true agar hash lama di DB langsung diperbarui
+  upsertDefaultUser(
+    process.env.DEFAULT_USER_USER || 'pemko',
+    process.env.DEFAULT_USER_PASS || 'pemko123',
+    'user',
+    true
+  );
+
+  // Akun User 2 (tambahan)
+  upsertDefaultUser(
+    process.env.DEFAULT_USER2_USER || 'user2',
+    process.env.DEFAULT_USER2_PASS || 'user2123',
+    'user',
+    true
+  );
 }
 
 ensureDefaultUsers();
